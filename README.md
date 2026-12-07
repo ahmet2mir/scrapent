@@ -39,9 +39,33 @@ Credentials are flags of the authenticating subcommands (`blog list` and
 
 | Flag              | Environment variable | Required | Description                                        |
 |-------------------|----------------------|----------|----------------------------------------------------|
-| `--login`         | `SCRAPENT_LOGIN`     | yes      | ENT account login                                  |
-| `--password`      | `SCRAPENT_PASSWORD`  | yes      | ENT account password                               |
-| `--domain`        | `SCRAPENT_DOMAIN`    | yes      | ENT domain, e.g. `ent-ecoles.ac-xxxxxxxxxx.fr`     |
+| `--login`          | `SCRAPENT_LOGIN`          | yes¹     | ENT or ÉduConnect account login                     |
+| `--password`       | `SCRAPENT_PASSWORD`       | yes¹     | ENT or ÉduConnect account password                  |
+| `--domain`         | `SCRAPENT_DOMAIN`         | yes      | ENT domain, e.g. `ent-ecoles.ac-xxxxxxxxxx.fr`      |
+| `--auth`           | `SCRAPENT_AUTH`           | no       | `ent` (default, local ENT account) or `educonnect`  |
+| `--educonnect-url` | `SCRAPENT_EDUCONNECT_URL` | no       | ÉduConnect entry point (discovered automatically)   |
+| `--session`        | `SCRAPENT_SESSION`        | no       | `oneSessionId` cookie from a browser, skips login   |
+| `--session-file`   | `SCRAPENT_SESSION_FILE`   | no       | session cache file (`-` disables)                   |
+
+¹ not needed when a valid session is provided or cached.
+
+### Authentication
+
+- `--auth ent` posts the login form of the ENT itself (local accounts).
+- `--auth educonnect` logs in through [ÉduConnect](https://educonnect.education.gouv.fr),
+  used by parents ("responsable légal") and pupils on most ENTs. The
+  ÉduConnect entry point of the domain is read from the ENT login page; if it
+  cannot be found, copy the URL the "Parent" button sends you to and pass it with
+  `--educonnect-url`.
+
+After a successful login the session cookies are cached (by default in
+`~/.cache/scrapent/<domain>.session.json`, mode 0600) and reused while they are
+valid, so subsequent runs do not log in again.
+
+If the login cannot be automated (e.g. ÉduConnect asks for a captcha), log in
+with your browser, copy the value of the `oneSessionId` cookie of the ENT
+domain (developer tools → Storage → Cookies) and pass it with `--session`; it
+is cached the same way.
 
 `blog get` and `blog generate` also take `--blog-dir` (`-d`, `SCRAPENT_BLOG_DIR`,
 default `dist`) for the directory blogs are stored in and read from.
@@ -52,6 +76,7 @@ Example `.env`:
 SCRAPENT_LOGIN="jane.doe"
 SCRAPENT_PASSWORD="s3cret"
 SCRAPENT_DOMAIN="ent-ecoles.ac-xxxxxxxxxx.fr"
+SCRAPENT_AUTH="educonnect"
 SCRAPENT_BLOG_DIR="dist"
 ```
 

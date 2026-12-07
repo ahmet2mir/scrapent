@@ -103,18 +103,39 @@ func authFlags() []cli.Flag {
 	return []cli.Flag{
 		&cli.StringFlag{
 			Name:    "login",
-			Usage:   "ENT account login",
+			Usage:   "ENT or ÉduConnect account login",
 			Sources: cli.EnvVars("SCRAPENT_LOGIN"),
 		},
 		&cli.StringFlag{
 			Name:    "password",
-			Usage:   "ENT account password",
+			Usage:   "ENT or ÉduConnect account password",
 			Sources: cli.EnvVars("SCRAPENT_PASSWORD"),
 		},
 		&cli.StringFlag{
 			Name:    "domain",
 			Usage:   "ENT domain, e.g. ent-ecoles.ac-reims.fr",
 			Sources: cli.EnvVars("SCRAPENT_DOMAIN"),
+		},
+		&cli.StringFlag{
+			Name:    "auth",
+			Usage:   "authentication method: ent (local ENT account) or educonnect (parents / pupils)",
+			Value:   scrapent.AuthENT,
+			Sources: cli.EnvVars("SCRAPENT_AUTH"),
+		},
+		&cli.StringFlag{
+			Name:    "educonnect-url",
+			Usage:   "ÉduConnect entry point (default: discovered from the ENT login page)",
+			Sources: cli.EnvVars("SCRAPENT_EDUCONNECT_URL"),
+		},
+		&cli.StringFlag{
+			Name:    "session",
+			Usage:   "oneSessionId cookie value copied from a logged-in browser (skips login)",
+			Sources: cli.EnvVars("SCRAPENT_SESSION"),
+		},
+		&cli.StringFlag{
+			Name:    "session-file",
+			Usage:   "file caching the session between runs (default: user cache dir; \"-\" disables)",
+			Sources: cli.EnvVars("SCRAPENT_SESSION_FILE"),
 		},
 	}
 }
@@ -131,11 +152,26 @@ func blogDirFlag() cli.Flag {
 }
 
 func newClient(cmd *cli.Command, logger *log.Logger) (*scrapent.Client, error) {
-	login, password, domain := cmd.String("login"), cmd.String("password"), cmd.String("domain")
-	if login == "" || password == "" || domain == "" {
-		return nil, fmt.Errorf("--login, --password and --domain are required (or SCRAPENT_LOGIN/PASSWORD/DOMAIN)")
+	domain := cmd.String("domain")
+	if domain == "" {
+		return nil, fmt.Errorf("--domain is required (or SCRAPENT_DOMAIN)")
 	}
-	return scrapent.NewClient(login, password, domain, logger)
+	sessionFile := cmd.String("session-file")
+	switch sessionFile {
+	case "":
+		sessionFile = scrapent.DefaultSessionFile(domain)
+	case "-":
+		sessionFile = ""
+	}
+	return scrapent.NewClient(scrapent.AuthOptions{
+		Domain:        domain,
+		Method:        cmd.String("auth"),
+		Login:         cmd.String("login"),
+		Password:      cmd.String("password"),
+		EduConnectURL: cmd.String("educonnect-url"),
+		Session:       cmd.String("session"),
+		SessionFile:   sessionFile,
+	}, logger)
 }
 
 func blogGenerate(logger *log.Logger) cli.ActionFunc {
