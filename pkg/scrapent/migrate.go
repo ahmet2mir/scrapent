@@ -133,7 +133,7 @@ func attrValue(n *html.Node, key string) string {
 }
 
 // stripQuery removes a "?..." suffix so an image src becomes a bare document
-// path (the downloader adds its own thumbnail query).
+// path, which the downloader fetches as the original file.
 func stripQuery(s string) string {
 	if i := strings.IndexByte(s, '?'); i >= 0 {
 		return s[:i]

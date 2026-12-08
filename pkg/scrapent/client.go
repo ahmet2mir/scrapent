@@ -52,6 +52,10 @@ type Client struct {
 	httpClient *http.Client
 	domain     string
 	log        *log.Logger
+
+	// imageIssues collects images that could not be fetched at full size,
+	// reported at the end of Scrape.
+	imageIssues []string
 }
 
 // DefaultSessionFile is where the session for domain is cached by default.

@@ -1,8 +1,10 @@
 package scrapent
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"image"
 	"io"
 	"net/http"
 	"os"
@@ -27,6 +29,8 @@ type Options struct {
 // blog is stored under outputDir/<name>/<articleID>/.
 func (c *Client) Scrape(blogs map[string]string, outputDir string, opts Options) error {
 	timestamp := time.Now().UnixNano() / int64(time.Millisecond)
+	c.imageIssues = nil
+	defer c.reportImageIssues()
 
 	for name, blogID := range blogs {
 		blogID = strings.TrimSpace(blogID)
@@ -245,7 +249,9 @@ func (c *Client) downloadImages(post *Post, articleDir, articleID, prefix string
 				continue
 			}
 
-			src := inline.Attrs.Src
+			// Drop any "?thumbnail=..." the source may carry so the original,
+			// full-resolution file is fetched.
+			src := stripQuery(inline.Attrs.Src)
 			// Only server document paths are downloadable; some posts carry a
 			// transient "blob:" or absolute src that must be ignored.
 			if !strings.HasPrefix(src, "/") {
@@ -253,12 +259,15 @@ func (c *Client) downloadImages(post *Post, articleDir, articleID, prefix string
 			}
 
 			imgFile := filepath.Join(articleDir, fmt.Sprintf("%s--%s.jpg", prefix, path.Base(src)))
-			if _, err := os.Stat(imgFile); err == nil && !force {
+			// An existing file is kept unless forced or too small (e.g. a
+			// 100x100 thumbnail left by an earlier run).
+			if !force && fileImageOK(imgFile) {
 				continue
 			}
 
 			if err := c.downloadImage(src, imgFile); err != nil {
 				c.log.Error("Downloading image", "article", articleID, "src", src, "err", err)
+				c.imageIssues = append(c.imageIssues, fmt.Sprintf("%s (article %s, %s): %v", src, articleID, imgFile, err))
 			}
 		}
 	}
@@ -316,32 +325,108 @@ func SafeName(s string) string {
 	return out
 }
 
-// downloadImage fetches a "/workspace/document/<id>" image at full resolution
-// and writes it to dst.
-func (c *Client) downloadImage(src, dst string) error {
-	imgURL := fmt.Sprintf("https://%s%s?thumbnail=16384x0", c.domain, src)
-	c.log.Info("Downloading image", "url", imgURL)
+// minImageSize is the smallest acceptable largest side, in pixels, of a
+// downloaded image; anything smaller is assumed to be a server thumbnail.
+const minImageSize = 1024
 
+// thumbnailQuery asks the server for a large rendition of the image; it is
+// only used as a fallback when the original file is too small.
+const thumbnailQuery = "?thumbnail=16384x0"
+
+// downloadImage fetches a "/workspace/document/<id>" image and writes it to
+// dst. It first tries the original file (no query), then the thumbnail URL as
+// a fallback when the original is too small, keeping the
+// first result whose largest side is at least minImageSize. If none qualifies,
+// the largest image obtained is still written and an error is returned.
+func (c *Client) downloadImage(src, dst string) error {
+	base := fmt.Sprintf("https://%s%s", c.domain, src)
+
+	var (
+		best         []byte
+		bestW, bestH int
+		lastErr      error
+	)
+	for _, imgURL := range []string{base, base + thumbnailQuery} {
+		c.log.Info("Downloading image", "url", imgURL)
+		data, err := c.fetchImage(imgURL)
+		if err != nil {
+			c.log.Warn("Downloading image failed", "url", imgURL, "err", err)
+			lastErr = err
+			continue
+		}
+
+		w, h, err := imageDims(data)
+		if err == nil && max(w, h) >= minImageSize {
+			return os.WriteFile(dst, data, 0600)
+		}
+		if err != nil {
+			c.log.Warn("Cannot read image dimensions", "url", imgURL, "err", err)
+		} else {
+			c.log.Warn("Image too small, trying next source", "url", imgURL, "width", w, "height", h)
+		}
+		if best == nil || max(w, h) > max(bestW, bestH) {
+			best, bestW, bestH = data, w, h
+		}
+	}
+
+	if best == nil {
+		return lastErr
+	}
+	if err := os.WriteFile(dst, best, 0600); err != nil {
+		return err
+	}
+	return fmt.Errorf("image too small: %dx%d, want at least %dpx on its largest side", bestW, bestH, minImageSize)
+}
+
+// fetchImage GETs imgURL and returns the response body.
+func (c *Client) fetchImage(imgURL string) ([]byte, error) {
 	req, err := http.NewRequest("GET", imgURL, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Accept", "image/jpeg,image/jpg")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("status %d", resp.StatusCode)
+		return nil, fmt.Errorf("status %d", resp.StatusCode)
 	}
 
-	data, err := io.ReadAll(resp.Body)
+	return io.ReadAll(resp.Body)
+}
+
+// imageDims returns the pixel dimensions of an encoded image.
+func imageDims(data []byte) (int, int, error) {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
+	return cfg.Width, cfg.Height, nil
+}
 
-	return os.WriteFile(dst, data, 0600)
+// fileImageOK reports whether path is an image on disk whose largest side is
+// at least minImageSize.
+func fileImageOK(path string) bool {
+	data, err := os.ReadFile(path) // #nosec G304 -- path is program-built under outputDir
+	if err != nil {
+		return false
+	}
+	w, h, err := imageDims(data)
+	return err == nil && max(w, h) >= minImageSize
+}
+
+// reportImageIssues logs, once the whole scrape is done, every image that
+// could not be obtained at an acceptable size.
+func (c *Client) reportImageIssues() {
+	if len(c.imageIssues) == 0 {
+		return
+	}
+	c.log.Error("Some images could not be downloaded at full size", "count", len(c.imageIssues))
+	for _, issue := range c.imageIssues {
+		c.log.Error("  " + issue)
+	}
 }

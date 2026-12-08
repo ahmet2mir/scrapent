@@ -16,14 +16,30 @@ import (
 )
 
 func main() {
-	_ = godotenv.Load()
-
 	logger := log.NewWithOptions(os.Stderr, log.Options{ReportTimestamp: true})
+
+	// The env file must be loaded before the CLI resolves flag defaults from
+	// the environment, so --env-file is read from the raw arguments here; it
+	// is also declared below so the parser accepts it.
+	if envFile := envFileArg(os.Args[1:]); envFile != "" {
+		if err := godotenv.Load(envFile); err != nil {
+			logger.Fatal("Loading env file", "path", envFile, "err", err)
+		}
+	} else {
+		_ = godotenv.Load()
+	}
 
 	cmd := &cli.Command{
 		Name:    version.ProgName,
 		Usage:   "Archive blog posts and images from an ENT (entcore) space",
 		Version: version.Version,
+		Flags: []cli.Flag{
+			&cli.StringFlag{
+				Name:    "env-file",
+				Usage:   "path of the .env file to load (default: ./.env if present)",
+				Sources: cli.EnvVars("SCRAPENT_ENV_FILE"),
+			},
+		},
 		Commands: []*cli.Command{
 			{
 				Name:  "blog",
@@ -95,6 +111,25 @@ func main() {
 	if err := cmd.Run(context.Background(), os.Args); err != nil {
 		logger.Fatal(err)
 	}
+}
+
+// envFileArg returns the value of --env-file (or -env-file) found anywhere in
+// args, falling back to SCRAPENT_ENV_FILE, or "" when neither is set.
+func envFileArg(args []string) string {
+	for i, a := range args {
+		if a == "--" {
+			break
+		}
+		for _, name := range []string{"--env-file", "-env-file"} {
+			if a == name && i+1 < len(args) {
+				return args[i+1]
+			}
+			if v, ok := strings.CutPrefix(a, name+"="); ok {
+				return v
+			}
+		}
+	}
+	return os.Getenv("SCRAPENT_ENV_FILE")
 }
 
 // authFlags are the ENT credentials, shared by the commands that need to

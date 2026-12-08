@@ -31,7 +31,9 @@ bin install github.com/ahmet2mir/scrapent
 ## Configuration
 
 Settings come from subcommand flags or environment variables. A local `.env`
-file is loaded automatically if present. All flags are subcommand-local, so they
+file is loaded automatically if present; use `--env-file <path>` (or
+`SCRAPENT_ENV_FILE`) to load another file instead, e.g.
+`scrapent blog get --env-file ~/ent/.env`. All flags are subcommand-local, so they
 go after the subcommand name.
 
 Credentials are flags of the authenticating subcommands (`blog list` and
